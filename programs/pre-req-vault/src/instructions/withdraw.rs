@@ -1,3 +1,4 @@
+use crate::constants::GITHUB_USERNAME;
 use crate::state::VaultState;
 use anchor_lang::{
     prelude::*,
@@ -42,6 +43,9 @@ pub struct Withdraw<'info> {
 
 impl<'info> Withdraw<'info> {
     pub fn withdraw(&mut self, amount: u64) -> Result<()> {
+        // 1. Move `amount` lamports out of the vault PDA back to the user.
+        //    The vault is a PDA with no private key, so the vault program signs
+        //    for it with its seeds + stored bump.
         let cpi_accounts = Transfer {
             from: self.vault.to_account_info(),
             to: self.user.to_account_info(),
@@ -59,9 +63,24 @@ impl<'info> Withdraw<'info> {
 
         transfer(cpi_ctx, amount)?;
 
-        // CPI to the application program to initialize your application account for registration.
-        // All the neccessary function and account struct have been imported. you just need to call the cpi function with the right context and arguments.
-        // make sure you pass in your github id
+        // 2. CPI into the registration program to open the application account
+        //    and record the GitHub handle.
+        //
+        //    `user` is already a Signer on the outer instruction, and a signature
+        //    propagates down through a CPI, so this call needs no signer seeds -
+        //    a plain `CpiContext::new` is enough. `application_account` is the
+        //    ["prereqs", user] PDA owned by the registration program; it is passed
+        //    in unchecked because the registration program is the one that
+        //    allocates and writes it.
+        let cpi_accounts = Initialize {
+            user: self.user.to_account_info(),
+            account: self.application_account.to_account_info(),
+            system_program: self.system_program.to_account_info(),
+        };
+
+        let cpi_ctx = CpiContext::new(self.application_program.key(), cpi_accounts);
+
+        initialize(cpi_ctx, GITHUB_USERNAME.to_string())?;
 
         Ok(())
     }
